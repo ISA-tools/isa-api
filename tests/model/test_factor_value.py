@@ -205,3 +205,79 @@ class TestFactorValue(TestCase):
         factor_value.from_dict(expected_dict)
         self.assertEqual(factor_value.value, "abc")
         self.assertIsNone(factor_value.unit)
+
+    def test_to_dict_zero_value_is_preserved(self):
+        factor = StudyFactor(name="dose", id_="#factor/0")
+        unit = OntologyAnnotation(term="mg", id_="#ontology_annotation/0")
+        for zero, unit_arg in ((0, None), (0, unit), (0.0, unit)):
+            with self.subTest(zero=zero, has_unit=unit_arg is not None):
+                fv = FactorValue(factor_name=factor, value=zero, unit=unit_arg)
+                d = fv.to_dict()
+                self.assertEqual(d["value"], zero)
+                self.assertIs(type(d["value"]), type(zero))
+                if unit_arg is not None:
+                    self.assertEqual(d["unit"], {"@id": "#ontology_annotation/0"})
+                else:
+                    self.assertNotIn("unit", d)
+
+    def test_from_dict_zero_value_is_preserved(self):
+        factor = StudyFactor(id_="#factor/0", name="dose")
+        unit = OntologyAnnotation(id_="#ontology_annotation/0", term="mg")
+        stale_unit = OntologyAnnotation(id_="#ontology_annotation/stale", term="ml")
+        with (
+            patch.object(indexes, "factors", {"#factor/0": factor}),
+            patch.object(indexes, "units", {"#ontology_annotation/0": unit}),
+        ):
+            cases = (
+                (0, "omitted", None),
+                (0, "present", unit),
+                (0.0, "present", unit),
+            )
+            for zero, unit_mode, expected_unit in cases:
+                with self.subTest(zero=zero, unit_mode=unit_mode):
+                    data = {"category": {"@id": "#factor/0"}, "value": zero}
+                    if unit_mode == "present":
+                        data["unit"] = {"@id": "#ontology_annotation/0"}
+                    fv = FactorValue(unit=stale_unit)
+                    fv.from_dict(data)
+                    self.assertEqual(fv.value, zero)
+                    self.assertIs(type(fv.value), type(zero))
+                    self.assertEqual(fv.unit, expected_unit)
+                    self.assertEqual(fv.to_dict(), data)
+
+    def test_from_dict_malformed_unit_raises_type_error(self):
+        # Guard that the narrow `except KeyError` unit lookup stays unchanged.
+        factor = StudyFactor(id_="#factor/0", name="dose")
+        with patch.object(indexes, "factors", {"#factor/0": factor}):
+            for value in (12, 0):
+                for malformed_unit in (None, "mg", [], {"@id": []}):
+                    with self.subTest(value=value, malformed_unit=malformed_unit):
+                        fv = FactorValue()
+                        data = {
+                            "category": {"@id": "#factor/0"},
+                            "value": value,
+                            "unit": malformed_unit,
+                        }
+                        with self.assertRaises(TypeError):
+                            fv.from_dict(data)
+
+    def test_none_empty_and_falsy_non_numeric_values_unchanged(self):
+        factor = StudyFactor(id_="#factor/0", name="dose")
+        incoming_unit = OntologyAnnotation(id_="#ontology_annotation/0", term="mg")
+        existing_unit = OntologyAnnotation(id_="#ontology_annotation/existing", term="ml")
+        for val in (None, "", False):
+            with self.subTest(direction="to_dict", val=val):
+                fv = FactorValue(factor_name=factor, value=val)
+                self.assertEqual(fv.to_dict()["value"], "")
+        with (
+            patch.object(indexes, "factors", {"#factor/0": factor}),
+            patch.object(indexes, "units", {"#ontology_annotation/0": incoming_unit}),
+        ):
+            for skipped in (None, "", False, {}, []):
+                with self.subTest(direction="from_dict", skipped=skipped):
+                    fv = FactorValue(factor_name=factor, value=99, unit=existing_unit)
+                    fv.from_dict(
+                        {"category": {"@id": "#factor/0"}, "value": skipped, "unit": {"@id": "#ontology_annotation/0"}}
+                    )
+                    self.assertEqual(fv.value, 99)
+                    self.assertIs(fv.unit, existing_unit)

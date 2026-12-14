@@ -7,6 +7,10 @@ from isatools.model.ontology_annotation import OntologyAnnotation
 from isatools.model.parameter_value import ParameterValue
 
 
+def _has_value(val):
+    return bool(val) or (isinstance(val, (int, float)) and not isinstance(val, bool))
+
+
 class FactorValue(Commentable):
     """A FactorValue represents the value instance of a StudyFactor.
 
@@ -95,7 +99,7 @@ class FactorValue(Commentable):
         if self.factor_name:
             category = {"@id": self.factor_name.id}
 
-        value = self.value if self.value else ""
+        value = self.value if _has_value(self.value) else ""
         if isinstance(value, OntologyAnnotation):
             value = value.to_dict(ld=ld)
 
@@ -114,7 +118,7 @@ class FactorValue(Commentable):
         self.load_comments(factor_value.get("comments", []))
 
         value_data = factor_value.get("value", None)
-        if value_data:
+        if _has_value(value_data):
             if isinstance(value_data, dict):
                 value = OntologyAnnotation()
                 value.from_dict(value_data)
